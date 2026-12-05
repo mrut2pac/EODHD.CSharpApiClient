@@ -26,16 +26,34 @@ namespace EODHD.CSharpApiClient.Exceptions
         public EodhdErrorCase Code { get; }
 
         /// <summary>
+        /// Gets how long the API asked the client to wait before the next request (its <c>Retry-After</c> header), or
+        /// <see langword="null"/> when it sent none. Set on HTTP 429 Too Many Requests.
+        /// </summary>
+        public TimeSpan? RetryAfter { get; }
+
+        /// <summary>
         /// Initialises a new instance with the given HTTP status and response body.
         /// </summary>
         /// <param name="statusCode">HTTP status code.</param>
         /// <param name="responseBody">Response body text (may be <see langword="null"/>).</param>
         public EodhdHttpException(int statusCode, string responseBody)
+            : this(statusCode, responseBody, null)
+        {
+        }
+
+        /// <summary>
+        /// Initialises a new instance with the given HTTP status, response body and requested wait.
+        /// </summary>
+        /// <param name="statusCode">HTTP status code.</param>
+        /// <param name="responseBody">Response body text (may be <see langword="null"/>).</param>
+        /// <param name="retryAfter">The wait the API asked for, or <see langword="null"/> when it sent none.</param>
+        public EodhdHttpException(int statusCode, string responseBody, TimeSpan? retryAfter)
             : base(BuildMessage(statusCode, responseBody))
         {
             this.StatusCode = statusCode;
             this.ResponseBody = responseBody ?? string.Empty;
             this.Code = MapStatusCode(statusCode);
+            this.RetryAfter = retryAfter;
         }
 
         /// <summary>
@@ -47,7 +65,19 @@ namespace EODHD.CSharpApiClient.Exceptions
         /// <returns>A populated <see cref="EodhdHttpException"/>.</returns>
         public static EodhdHttpException Create(int statusCode, string responseBody)
         {
-            return new EodhdHttpException(statusCode, responseBody ?? string.Empty);
+            return Create(statusCode, responseBody, null);
+        }
+
+        /// <summary>
+        /// Builds the exception for the given HTTP status, response body and requested wait.
+        /// </summary>
+        /// <param name="statusCode">HTTP status code.</param>
+        /// <param name="responseBody">Raw response body (may be <see langword="null"/>).</param>
+        /// <param name="retryAfter">The wait the API asked for, or <see langword="null"/> when it sent none.</param>
+        /// <returns>A populated <see cref="EodhdHttpException"/>.</returns>
+        public static EodhdHttpException Create(int statusCode, string responseBody, TimeSpan? retryAfter)
+        {
+            return new EodhdHttpException(statusCode, responseBody ?? string.Empty, retryAfter);
         }
 
         /// <summary>
