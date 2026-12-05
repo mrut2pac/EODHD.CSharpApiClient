@@ -21,7 +21,7 @@
     <!-- NuGet packaging -->
     <IsPackable>true</IsPackable>
     <PackageId>EODHD.CSharpApiClient</PackageId>
-    <Version>2.0.0</Version>
+    <Version>2.1.0</Version>
     <Authors>Vardan Tovmasyan</Authors>
     <Description>Pure-managed, async-first C# client for the EOD Historical Data (EODHD) API. REST coverage for end-of-day and intraday prices, fundamentals, dividends and splits, exchanges, and the calendar — plus the Live (WebSocket) API. Zero runtime dependencies — works on any .NET 8+ runtime.</Description>
     <PackageTags>eodhd;eod-historical-data;market-data;trading;stocks;fundamentals;historical;api-client</PackageTags>
@@ -31,12 +31,12 @@
     <RepositoryUrl>https://github.com/mrut2pac/EODHD.CSharpApiClient</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageReleaseNotes>
-v2.0.0 - models aligned with the live API. Breaking: date and time fields are now settable
-DateTime?/TimeOnly? properties (blank, "NA" and "0000-00-00" read as null), and several mistyped or
-misnamed members were corrected. Fixed: fundamentals failed for every ETF and live quotes for
-delisted symbols; GetFundamentalsDataAsync section filters now work; string fields accept bare
-numbers; dropped fields now bind. Added: mutual-fund data, crypto Tech/Resources, exchange
-early-close days, and other fields the API sends.
+v2.1.0 - rate limiting EODHD accepts. With MaxRequestsPerMinute set, requests are now spread evenly over
+the minute instead of the whole allowance going at once, which EODHD answered with 429. A 429 is now sent
+again after the Retry-After the API sends, up to MaxRateLimitRetries (default 3; 0 keeps the old
+throw-at-once) while within MaxRateLimitWait (default 1 minute); EodhdHttpException.RetryAfter carries the
+wait. The rate limit wait honors the request's CancellationToken. Added: a RequestRateLimiter capacity
+constructor and GateRequestAsync(CancellationToken).
 
 Full history: https://github.com/mrut2pac/EODHD.CSharpApiClient/blob/main/CHANGELOG.md
     </PackageReleaseNotes>
