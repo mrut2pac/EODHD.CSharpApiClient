@@ -21,7 +21,7 @@
     <!-- NuGet packaging -->
     <IsPackable>true</IsPackable>
     <PackageId>EODHD.CSharpApiClient</PackageId>
-    <Version>2.1.0</Version>
+    <Version>2.1.1</Version>
     <Authors>Vardan Tovmasyan</Authors>
     <Description>Pure-managed, async-first C# client for the EOD Historical Data (EODHD) API. REST coverage for end-of-day and intraday prices, fundamentals, dividends and splits, exchanges, and the calendar — plus the Live (WebSocket) API. Zero runtime dependencies — works on any .NET 8+ runtime.</Description>
     <PackageTags>eodhd;eod-historical-data;market-data;trading;stocks;fundamentals;historical;api-client</PackageTags>
@@ -31,12 +31,10 @@
     <RepositoryUrl>https://github.com/mrut2pac/EODHD.CSharpApiClient</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageReleaseNotes>
-v2.1.0 - rate limiting EODHD accepts. With MaxRequestsPerMinute set, requests are now spread evenly over
-the minute instead of the whole allowance going at once, which EODHD answered with 429. A 429 is now sent
-again after the Retry-After the API sends, up to MaxRateLimitRetries (default 3; 0 keeps the old
-throw-at-once) while within MaxRateLimitWait (default 1 minute); EodhdHttpException.RetryAfter carries the
-wait. The rate limit wait honors the request's CancellationToken. Added: a RequestRateLimiter capacity
-constructor and GateRequestAsync(CancellationToken).
+v2.1.1 - a 429 without a Retry-After header is now retried after a backoff of 5, 10, then 20 seconds with
+the default 3 retries (doubling, capped at MaxRateLimitWait; a zero MaxRateLimitWait throws it at once)
+instead of 1 second each time. EODHD sends its 429 without the header, so the 2.1.0 retries were spent
+within a few seconds. The package now links the CHANGELOG and LICENSE at the version's tag, not main.
 
 Full history: https://github.com/mrut2pac/EODHD.CSharpApiClient/blob/v$(Version)/CHANGELOG.md
     </PackageReleaseNotes>

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-06
+
 ### Changed
 - The package links the CHANGELOG and the LICENSE at its own version's tag (`blob/v<version>/`) instead of `main`, which moves
   on after a release: the release notes name the tag, and the README packed as the package's NuGet page has its `main` links
@@ -14,9 +16,9 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 - A `429 Too Many Requests` without a `Retry-After` header is now sent again after a backoff that starts at 5 seconds and
   doubles on each retry (5, 10, 20 seconds with the default 3 retries), capped at `EodhdClientOptions.MaxRateLimitWait`; a
-  zero `MaxRateLimitWait` throws it at once.
-  Before, it waited 1 second each time, which is too short against EODHD's per-minute limit: a live test showed EODHD sends
-  its 429 without the header, so the retries were spent within a few seconds and the 429 was thrown.
+  zero `MaxRateLimitWait` throws it at once. Before, it waited 1 second each time, which is too short against EODHD's
+  per-minute limit: a live test showed EODHD sends its 429 without the header, so the retries were spent within a few
+  seconds and the 429 was thrown.
 
 ## [2.1.0] - 2026-12-05
 
@@ -301,7 +303,8 @@ All notable changes to this project are documented here. The format is based on
   split-factor parsing, the rate limiter, and error paths. Integration tests
   (`SkippableFact`, gated on `EODHD_API_KEY`) covering every ported endpoint.
 
-[Unreleased]: https://github.com/mrut2pac/EODHD.CSharpApiClient/compare/v2.1.0...main
+[Unreleased]: https://github.com/mrut2pac/EODHD.CSharpApiClient/compare/v2.1.1...main
+[2.1.1]: https://github.com/mrut2pac/EODHD.CSharpApiClient/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/mrut2pac/EODHD.CSharpApiClient/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/mrut2pac/EODHD.CSharpApiClient/compare/v1.0.2...v2.0.0
 [1.0.2]: https://github.com/mrut2pac/EODHD.CSharpApiClient/compare/v1.0.1...v1.0.2
