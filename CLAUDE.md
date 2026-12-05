@@ -27,8 +27,8 @@ tests/
   EODHD.CSharpApiClient.UnitTests/          ← deterministic, no network (mock transports)
   EODHD.CSharpApiClient.IntegrationTests/   ← live API, skipped without EODHD_API_KEY
 .editorconfig                   ← style rules enforced as build errors (see "Coding conventions")
-.github/workflows/ci.yml        ← CI: build + unit tests on every push/PR
-.github/workflows/publish.yml   ← publish on v* tag (NuGet Trusted Publishing / OIDC)
+.github/workflows/ci.yml        ← CI: build, unit tests and a pack check on every push/PR to main and release/**
+.github/workflows/publish.yml   ← publish on v* tag (NuGet Trusted Publishing / OIDC) and create the GitHub Release
 ```
 
 The solution file is **`EODHD.CSharpApiClient.slnx`** (the XML solution format) — pass it by name to
@@ -40,9 +40,10 @@ The solution file is **`EODHD.CSharpApiClient.slnx`** (the XML solution format) 
 
 **No one pushes directly to `main`.** Every change goes through a Pull Request.
 
-- Create a feature branch off `main` (`git checkout -b feat/my-change`).
+- Create a feature branch off `main` (`git checkout -b feat/my-change`), or off `release/X.Y` for a fix to a released version
+  (see "Patching a released version"), whose PRs go into that branch the same way.
 - Make changes, build, test, and run the format gate locally.
-- **Rebase on the latest `main`** before merging (`git fetch origin && git rebase origin/main`).
+- **Rebase on the latest `main`** before merging (`git fetch origin && git rebase origin/main`), or on `release/X.Y` for its PRs.
 - Push and open a PR; address review; **squash-merge** via the GitHub UI.
 
 Merge settings: **squash-merge only** — merge and rebase-merge are disabled, the head branch is
@@ -152,7 +153,27 @@ must exit `0`. `dotnet format` auto-fixes most violations; `CA1051` (visible fie
    `CHANGELOG.md` section + `<PackageReleaseNotes>` in a preparation PR; merge it.
 2. After merge, tag from `main`: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. `publish.yml` fires on the `v*` tag, builds Release, packs, and pushes to NuGet.org via **Trusted
-   Publishing** (OIDC — no stored API key). Releases publish to **NuGet only** (no GitHub Releases).
+   Publishing** (OIDC — no stored API key). It then creates the GitHub Release for the tag.
+
+**A package links its own tag.** Its release notes and its README, the package's NuGet page, link the CHANGELOG and the
+LICENSE at `blob/v<version>/`, not `blob/main/`, which moves on after the release: the csproj names the tag in
+`<PackageReleaseNotes>`, and pack writes the README with its `blob/main/` links rewritten, leaving the repository's README
+as it is. CI packs the package and fails if it still links main. A manual `publish` run must be started on the tag
+`v<version>` as its ref ("Use workflow from"), not on a branch: on `main` it would build main's code under that version and
+link a tag that may not exist; a manual run also creates no GitHub Release.
+
+**Tags are the releases.** A `v*` tag is never deleted or moved: the packages link it, and a patch starts from it. No branch is
+kept for a released version.
+
+**Patching a released version** that main has moved past, such as 2.0 once 2.1 is out:
+1. Branch `release/X.Y` from the version's latest tag only when a fix is needed, and push it
+   (`git switch -c release/2.0 v2.0.0`, `git push -u origin release/2.0`). Its changes go in by PR, as on `main`; CI runs on
+   `release/**`. A line released before packages linked their tag (2.1.0 and earlier) gets that change cherry-picked as the
+   branch's first PR, so the patch does not link main.
+2. Fix it there in a PR against `release/X.Y`, then release it with the steps above, with `release/X.Y` in place of `main`:
+   a `chore:` bump PR with its `<PackageReleaseNotes>` and CHANGELOG section, and the tag on the branch's merged commit.
+3. Bring the fix to main if main has the bug too, and add the patch's CHANGELOG section to main's CHANGELOG.
+4. Delete the branch: the tag keeps the patch.
 
 > **Do not create a release tag unless the maintainer explicitly asks** — a tag publishes immediately and a
 > published version cannot be unpublished.

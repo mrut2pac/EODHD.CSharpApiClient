@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+- The package links the CHANGELOG and the LICENSE at its own version's tag (`blob/v<version>/`) instead of `main`, which moves
+  on after a release: the release notes name the tag, and the README packed as the package's NuGet page has its `main` links
+  rewritten at pack time. The repository's README keeps its `main` links.
+
 ## [2.1.0] - 2026-12-05
 
 ### Changed
