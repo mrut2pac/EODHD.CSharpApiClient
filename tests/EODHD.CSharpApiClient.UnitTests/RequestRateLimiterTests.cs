@@ -36,6 +36,61 @@ namespace EODHD.CSharpApiClient.UnitTests
         }
 
         [Fact]
+        public void Constructor_DefaultCapacity_EqualsRequestsPerMinute()
+        {
+            using RequestRateLimiter limiter = new RequestRateLimiter(1200);
+            Assert.Equal(1200, limiter.MaxAvailableRequests);
+        }
+
+        [Fact]
+        public void Constructor_CapacityOfOne_HoldsOnePermit()
+        {
+            using RequestRateLimiter limiter = new RequestRateLimiter(1000, 1, 1);
+            Assert.Equal(1, limiter.MaxAvailableRequests);
+            Assert.Equal(1, limiter.AvailableRequests);
+        }
+
+        [Fact]
+        public void Constructor_DefaultAvailableRequestsWithCapacity_FillsTheCapacity()
+        {
+            using RequestRateLimiter limiter = new RequestRateLimiter(1000, -1, 10);
+            Assert.Equal(10, limiter.AvailableRequests);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1001)]
+        public void Constructor_CapacityOutOfRange_Throws(int maxAvailableRequests)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new RequestRateLimiter(1000, 1, maxAvailableRequests));
+        }
+
+        [Fact]
+        public void Constructor_MoreAvailableThanCapacity_Throws()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new RequestRateLimiter(1000, 11, 10));
+        }
+
+        [Fact]
+        public void GetFirstRefillDelay_FullBucket_IsOneMinute()
+        {
+            // the full bucket is one minute's allowance, so refilling starts a minute after the first request, as before
+            Assert.Equal(TimeSpan.FromMinutes(1), RequestRateLimiter.GetFirstRefillDelay(1000, 1000));
+        }
+
+        [Fact]
+        public void GetFirstRefillDelay_OnePermit_IsOneInterval()
+        {
+            Assert.Equal(TimeSpan.FromMilliseconds(60), RequestRateLimiter.GetFirstRefillDelay(1, 1000));
+        }
+
+        [Fact]
+        public void GetFirstRefillDelay_NoPermits_StartsAtOnce()
+        {
+            Assert.Equal(TimeSpan.Zero, RequestRateLimiter.GetFirstRefillDelay(0, 1000));
+        }
+
+        [Fact]
         public void Constructor_NonPositiveRate_Throws()
         {
             Assert.Throws<ArgumentException>(() => new RequestRateLimiter(0));

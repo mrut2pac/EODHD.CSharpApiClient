@@ -30,9 +30,22 @@ namespace EODHD.CSharpApiClient
 
         /// <summary>
         /// Gets or sets an optional client-side rate limit in requests per minute. When set to a positive
-        /// value the client gates every request through a leaky-bucket limiter so the configured rate is
-        /// not exceeded. <c>null</c> (the default) disables client-side limiting and relies on the server.
+        /// value the client gates every request through a leaky-bucket limiter that spreads the requests
+        /// evenly over the minute, as EODHD asks, with a bucket of a few permits rather than the whole
+        /// minute's allowance. <c>null</c> (the default) disables client-side limiting and relies on the server.
         /// </summary>
         public int? MaxRequestsPerMinute { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many times a request the API answers with HTTP 429 Too Many Requests is sent again, after waiting
+        /// the <c>Retry-After</c> it sends (1 second when it sends none). 0 throws the first 429. Default: 3.
+        /// </summary>
+        public int MaxRateLimitRetries { get; set; } = 3;
+
+        /// <summary>
+        /// Gets or sets the longest <c>Retry-After</c> the client waits out before asking again. A 429 asking for a longer wait is
+        /// thrown at once, with <see cref="Exceptions.EodhdHttpException.RetryAfter"/> set. Default: 1 minute.
+        /// </summary>
+        public TimeSpan MaxRateLimitWait { get; set; } = TimeSpan.FromMinutes(1);
     }
 }

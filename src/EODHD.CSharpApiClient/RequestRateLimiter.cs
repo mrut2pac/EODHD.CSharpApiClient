@@ -8,7 +8,8 @@ namespace EODHD.CSharpApiClient
     /// <summary>
     /// Client-side leaky-bucket rate limiter. Hands out up to a fixed number of request permits per
     /// minute, refilling continuously so bursts are smoothed without exceeding the configured rate.
-    /// Callers await <see cref="GateRequestAsync"/> before each request.
+    /// The bucket holds at most <see cref="MaxAvailableRequests"/> permits: a full minute's allowance by default, or fewer to
+    /// spread the requests evenly over the minute. Callers await <see cref="GateRequestAsync(CancellationToken)"/> before each request.
     /// <para>
     /// Base algorithm adapted from the IQFeed.CSharpApiClient leaky-bucket rate limiter
     /// (https://github.com/mathpaquette/IQFeed.CSharpApiClient).
@@ -32,27 +33,68 @@ namespace EODHD.CSharpApiClient
         /// <paramref name="requestsPerMinute"/> — a full bucket.
         /// </param>
         public RequestRateLimiter(int requestsPerMinute, int availableRequests = -1)
+            : this(requestsPerMinute, availableRequests, requestsPerMinute > 0 ? requestsPerMinute : 1, TimeSpan.FromMinutes(1))
+        {
+        }
+
+        /// <summary>
+        /// Initialises a new rate limiter whose bucket holds at most <paramref name="maxAvailableRequests"/> permits; the first refill
+        /// comes after the initial permits' share of the minute. A small capacity spreads the requests evenly over the minute, but keep
+        /// it above the permits one refill pass brings: the refill runs on the system timer (about 15.6 ms on Windows), and a full
+        /// bucket drops the permits a late pass brings, so a capacity of 1 at a short interval falls short of the configured rate.
+        /// </summary>
+        /// <param name="requestsPerMinute">Maximum number of requests permitted per minute. Must be positive.</param>
+        /// <param name="availableRequests">
+        /// Initial number of permits available before refilling begins, at most <paramref name="maxAvailableRequests"/>. A negative
+        /// value fills the bucket.
+        /// </param>
+        /// <param name="maxAvailableRequests">Permits the bucket holds when full, from 1 to <paramref name="requestsPerMinute"/>.</param>
+        public RequestRateLimiter(int requestsPerMinute, int availableRequests, int maxAvailableRequests)
+            : this(requestsPerMinute, availableRequests, maxAvailableRequests, null)
+        {
+        }
+
+        private RequestRateLimiter(int requestsPerMinute, int availableRequests, int maxAvailableRequests, TimeSpan? firstRefillDelay)
         {
             if(requestsPerMinute <= 0)
             {
                 throw new ArgumentException("Value must be positive.", nameof(requestsPerMinute));
             }
 
+            if(maxAvailableRequests < 1 || maxAvailableRequests > requestsPerMinute)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxAvailableRequests), maxAvailableRequests, "Value must be from 1 to requestsPerMinute.");
+            }
+
             if(availableRequests < 0)
             {
-                availableRequests = requestsPerMinute;
+                availableRequests = maxAvailableRequests;
+            }
+
+            if(availableRequests > maxAvailableRequests)
+            {
+                throw new ArgumentOutOfRangeException(nameof(availableRequests), availableRequests, "Value must not exceed maxAvailableRequests.");
             }
 
             this.IntervalPerRequest = TimeSpan.FromTicks(TimeSpan.FromMinutes(1).Ticks / requestsPerMinute);
             this.RequestsPerMinute = requestsPerMinute;
-            this.requestGateSemaphore = new SemaphoreSlim(availableRequests, requestsPerMinute);
-            this.leakyBucketRefillTask = this.StartLeakyBucketRefill(this.IntervalPerRequest, requestsPerMinute);
+            this.MaxAvailableRequests = maxAvailableRequests;
+            this.requestGateSemaphore = new SemaphoreSlim(availableRequests, maxAvailableRequests);
+            this.leakyBucketRefillTask = this.StartLeakyBucketRefill(
+                this.IntervalPerRequest,
+                maxAvailableRequests,
+                firstRefillDelay ?? GetFirstRefillDelay(availableRequests, requestsPerMinute));
         }
 
         /// <summary>
         /// Gets the maximum number of requests permitted per minute.
         /// </summary>
         public int RequestsPerMinute { get; }
+
+        /// <summary>
+        /// Gets the number of permits the bucket holds when full.
+        /// </summary>
+        public int MaxAvailableRequests { get; }
 
         /// <summary>
         /// Gets the interval between successive permit refills.
@@ -75,8 +117,19 @@ namespace EODHD.CSharpApiClient
         /// <returns>A task that completes once a permit has been acquired.</returns>
         public Task GateRequestAsync()
         {
+            return this.GateRequestAsync(CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Awaits a request permit, blocking asynchronously until one is available or <paramref name="ct"/> is canceled.
+        /// </summary>
+        /// <param name="ct">Token that cancels the wait.</param>
+        /// <returns>A task that completes once a permit has been acquired.</returns>
+        /// <exception cref="OperationCanceledException"><paramref name="ct"/> was canceled before a permit came.</exception>
+        public Task GateRequestAsync(CancellationToken ct)
+        {
             this.started = true;
-            return this.requestGateSemaphore.WaitAsync();
+            return this.requestGateSemaphore.WaitAsync(ct);
         }
 
         /// <summary>
@@ -96,6 +149,15 @@ namespace EODHD.CSharpApiClient
         }
 
         /// <summary>
+        /// Returns how long the first refill waits after the first request: the initial permits' share of the minute, so they are served
+        /// without going over the limit. A full bucket waits the whole minute; a single permit waits one interval.
+        /// </summary>
+        internal static TimeSpan GetFirstRefillDelay(int availableRequests, int requestsPerMinute)
+        {
+            return TimeSpan.FromTicks(TimeSpan.FromMinutes(1).Ticks * availableRequests / requestsPerMinute);
+        }
+
+        /// <summary>
         /// Returns how many whole refill intervals fit in the elapsed time plus the time carried over from the previous pass, and the
         /// leftover to carry into the next one. Taking <see cref="TimeSpan"/> keeps the caller from mixing tick units.
         /// </summary>
@@ -107,7 +169,7 @@ namespace EODHD.CSharpApiClient
             return releaseCount > int.MaxValue ? int.MaxValue : (int)releaseCount;
         }
 
-        private async Task StartLeakyBucketRefill(TimeSpan interval, int maxCount)
+        private async Task StartLeakyBucketRefill(TimeSpan interval, int maxCount, TimeSpan firstRefillDelay)
         {
             CancellationToken stopToken = this.stopTokenSource.Token;
 
@@ -119,9 +181,8 @@ namespace EODHD.CSharpApiClient
                     await Task.Delay(TimeSpan.FromMilliseconds(10), stopToken).ConfigureAwait(false);
                 }
 
-                // Wait one full minute before refilling so the initial capacity is served gracefully
-                // without risking going over the limit.
-                await Task.Delay(TimeSpan.FromMinutes(1), stopToken).ConfigureAwait(false);
+                // Wait out the initial permits' share of the minute before refilling, so they are served without going over the limit.
+                await Task.Delay(firstRefillDelay, stopToken).ConfigureAwait(false);
 
                 TimeSpan carriedOver = TimeSpan.Zero;
                 Stopwatch stopwatch = new Stopwatch();

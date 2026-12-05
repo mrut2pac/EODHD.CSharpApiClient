@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+- A request answered with `429 Too Many Requests` is now sent again after the `Retry-After` the API sends (1 second when it
+  sends none), up to `EodhdClientOptions.MaxRateLimitRetries` times (default 3) and only while that wait is within
+  `EodhdClientOptions.MaxRateLimitWait` (default 1 minute). Before, the first 429 was thrown at once; set
+  `MaxRateLimitRetries = 0` to keep that.
+
+### Fixed
+- With `MaxRequestsPerMinute` set, the client now spreads requests evenly over the minute, with a bucket of a few permits
+  (enough for two system timer ticks, at least 2), instead of allowing the whole minute's allowance at once. EODHD answers such
+  a burst with `429 Too Many Requests` even when the minute's total stays within the limit, and its docs ask clients to spread
+  requests evenly.
+- The wait for a rate limit permit now honors the request's `CancellationToken`.
+
+### Added
+- `EodhdClientOptions.MaxRateLimitRetries` and `EodhdClientOptions.MaxRateLimitWait`.
+- `EodhdHttpException.RetryAfter`: the wait the API asked for, set on a 429 the client gave up on, with matching constructor and
+  `Create` overloads.
+- `RequestRateLimiter(int requestsPerMinute, int availableRequests, int maxAvailableRequests)` and
+  `RequestRateLimiter.MaxAvailableRequests`: a bucket smaller than a minute's allowance, whose first refill comes after the
+  initial permits' share of the minute. The existing constructor is unchanged.
+- `RequestRateLimiter.GateRequestAsync(CancellationToken)`.
+
 ## [2.0.0] - 2026-10-21
 
 ### Changed (breaking)

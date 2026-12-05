@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -25,6 +26,12 @@ namespace EODHD.CSharpApiClient
     public sealed partial class EodhdClient : IDisposable
     {
         private const string DateFormat = "yyyy-MM-dd";
+
+        // the wait before asking again when the API answers 429 without a Retry-After header
+        private static readonly TimeSpan DefaultRateLimitWait = TimeSpan.FromSeconds(1);
+
+        // the refill pass runs on the system timer, about 15.6 ms on Windows; the bucket holds what two ticks bring so none is dropped
+        private static readonly TimeSpan RefillTimerSlack = TimeSpan.FromMilliseconds(32);
 
         private readonly EodhdClientOptions options;
         private readonly IHttpTransport transport;
@@ -79,9 +86,22 @@ namespace EODHD.CSharpApiClient
                 throw new ArgumentException("BaseUri must be set.", nameof(options));
             }
 
+            if(this.options.MaxRateLimitRetries < 0)
+            {
+                throw new ArgumentException("MaxRateLimitRetries must not be negative.", nameof(options));
+            }
+
+            if(this.options.MaxRateLimitWait < TimeSpan.Zero)
+            {
+                throw new ArgumentException("MaxRateLimitWait must not be negative.", nameof(options));
+            }
+
             if(this.options.MaxRequestsPerMinute.HasValue && this.options.MaxRequestsPerMinute.Value > 0)
             {
-                this.rateLimiter = new RequestRateLimiter(this.options.MaxRequestsPerMinute.Value);
+                // a small bucket spreads the requests evenly over the minute; EODHD answers a burst with 429 even within the limit
+                int requestsPerMinute = this.options.MaxRequestsPerMinute.Value;
+                int capacity = GetSpreadBucketCapacity(requestsPerMinute);
+                this.rateLimiter = new RequestRateLimiter(requestsPerMinute, capacity, capacity);
             }
 
             if(transport != null)
@@ -149,24 +169,13 @@ namespace EODHD.CSharpApiClient
         /// </summary>
         private async Task<T> GetJsonAsync<T>(string path, CancellationToken ct, params (string Name, string Value)[] query)
         {
-            if(this.rateLimiter != null)
-            {
-                await this.rateLimiter.GateRequestAsync().ConfigureAwait(false);
-            }
-
             Uri uri = this.BuildRequestUri(path, query);
 
-            using(HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, uri))
-            using(HttpResponseMessage response = await this.transport.SendAsync(request, ct).ConfigureAwait(false))
+            using(HttpResponseMessage response = await this.SendGetAsync(uri, ct).ConfigureAwait(false))
             {
                 string body = response.Content != null
                     ? await response.Content.ReadAsStringAsync().ConfigureAwait(false)
                     : string.Empty;
-
-                if(!response.IsSuccessStatusCode)
-                {
-                    throw EodhdHttpException.Create((int)response.StatusCode, body);
-                }
 
                 return JsonSerializer.Deserialize<T>(body, DeserializeOptions);
             }
@@ -179,25 +188,85 @@ namespace EODHD.CSharpApiClient
         /// </summary>
         private async Task<byte[]> GetBytesAsync(Uri uri, CancellationToken ct)
         {
-            if(this.rateLimiter != null)
+            using(HttpResponseMessage response = await this.SendGetAsync(uri, ct).ConfigureAwait(false))
             {
-                await this.rateLimiter.GateRequestAsync().ConfigureAwait(false);
+                return response.Content != null
+                    ? await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false)
+                    : Array.Empty<byte>();
+            }
+        }
+
+        /// <summary>
+        /// Returns the bucket capacity that spreads <paramref name="requestsPerMinute"/> evenly: at least 2, and enough for the permits
+        /// two system timer ticks bring, so a late refill pass drops none and the configured rate is reached.
+        /// </summary>
+        internal static int GetSpreadBucketCapacity(int requestsPerMinute)
+        {
+            long intervalTicks = TimeSpan.FromMinutes(1).Ticks / requestsPerMinute;
+            long permitsPerSlack = (RefillTimerSlack.Ticks + intervalTicks - 1) / intervalTicks;
+            return (int)Math.Min(requestsPerMinute, Math.Max(2, permitsPerSlack));
+        }
+
+        /// <summary>
+        /// Returns the wait a <c>Retry-After</c> header asks for: its delta, or the time until its date (never negative), or
+        /// <see langword="null"/> when there is no header.
+        /// </summary>
+        internal static TimeSpan? GetRetryAfter(RetryConditionHeaderValue retryAfter, DateTimeOffset utcNow)
+        {
+            if(retryAfter?.Delta is TimeSpan delta)
+            {
+                return delta;
             }
 
-            using(HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, uri))
-            using(HttpResponseMessage response = await this.transport.SendAsync(request, ct).ConfigureAwait(false))
+            if(retryAfter?.Date is DateTimeOffset date)
             {
-                if(!response.IsSuccessStatusCode)
+                return date > utcNow ? date - utcNow : TimeSpan.Zero;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Sends a GET through the rate limiter and returns the successful response, which the caller disposes. A 429 Too Many
+        /// Requests is sent again after the wait the API asks for, up to <see cref="EodhdClientOptions.MaxRateLimitRetries"/> times
+        /// and only while that wait is within <see cref="EodhdClientOptions.MaxRateLimitWait"/>; any other failure, and the last 429,
+        /// is thrown as <see cref="EodhdHttpException"/>.
+        /// </summary>
+        private async Task<HttpResponseMessage> SendGetAsync(Uri uri, CancellationToken ct)
+        {
+            for(int retry = 0; ; ++retry)
+            {
+                if(this.rateLimiter != null)
+                {
+                    await this.rateLimiter.GateRequestAsync(ct).ConfigureAwait(false);
+                }
+
+                HttpResponseMessage response;
+                using(HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, uri))
+                {
+                    response = await this.transport.SendAsync(request, ct).ConfigureAwait(false);
+                }
+
+                if(response.IsSuccessStatusCode)
+                {
+                    return response;
+                }
+
+                using(response)
                 {
                     string body = response.Content != null
                         ? await response.Content.ReadAsStringAsync().ConfigureAwait(false)
                         : string.Empty;
-                    throw EodhdHttpException.Create((int)response.StatusCode, body);
-                }
+                    TimeSpan? retryAfter = GetRetryAfter(response.Headers.RetryAfter, DateTimeOffset.UtcNow);
 
-                return response.Content != null
-                    ? await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false)
-                    : Array.Empty<byte>();
+                    TimeSpan wait = retryAfter ?? DefaultRateLimitWait;
+                    if(response.StatusCode != HttpStatusCode.TooManyRequests || retry >= this.options.MaxRateLimitRetries || wait > this.options.MaxRateLimitWait)
+                    {
+                        throw EodhdHttpException.Create((int)response.StatusCode, body, retryAfter);
+                    }
+
+                    await Task.Delay(wait, ct).ConfigureAwait(false);
+                }
             }
         }
 
