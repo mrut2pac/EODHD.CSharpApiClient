@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -16,7 +17,8 @@ using Xunit;
 namespace EODHD.CSharpApiClient.UnitTests
 {
     /// <summary>
-    /// Pins how the client answers HTTP 429 Too Many Requests: it waits the Retry-After the API sends and asks again, up to
+    /// Pins how the client answers HTTP 429 Too Many Requests: it waits the Retry-After the API sends, or without one a backoff
+    /// from 5 seconds doubling up to <see cref="EodhdClientOptions.MaxRateLimitWait"/>, and asks again, up to
     /// <see cref="EodhdClientOptions.MaxRateLimitRetries"/> times, and any other failure is thrown at once.
     /// </summary>
     public class RateLimitRetryTests
@@ -103,6 +105,56 @@ namespace EODHD.CSharpApiClient.UnitTests
         }
 
         [Fact]
+        public async Task Request_TooManyRequestsWithoutRetryAfter_BacksOffAndAsksAgain()
+        {
+            FakeSequenceHttpTransport transport = new FakeSequenceHttpTransport(TooManyRequests(null), TooManyRequests(null), Ok(UserInfoJson));
+            EodhdClientOptions options = new EodhdClientOptions
+            {
+                ApiToken = "test",
+                MaxRateLimitRetries = 3,
+                MaxRateLimitWait = TimeSpan.FromMilliseconds(10),
+            };
+            using EodhdClient client = new EodhdClient(options, transport);
+            Stopwatch stopwatch = Stopwatch.StartNew();
+
+            UserInfo userInfo = await client.GetUserInfoAsync();
+
+            Assert.Equal(100000, userInfo.DailyRateLimit);
+            Assert.Equal(3, transport.Requests);
+            Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(2), $"Took {stopwatch.Elapsed}; the backoff was not capped.");
+        }
+
+        [Theory]
+        [InlineData(0, 5)]
+        [InlineData(1, 10)]
+        [InlineData(2, 20)]
+        [InlineData(3, 40)]
+        [InlineData(4, 60)]
+        [InlineData(100, 60)]
+        public void GetRateLimitWait_NoRetryAfter_DoublesFromFiveSecondsUpToTheCap(int retry, int expectedSeconds)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), EodhdClient.GetRateLimitWait(null, retry, TimeSpan.FromMinutes(1)));
+        }
+
+        [Fact]
+        public void GetRateLimitWait_NoRetryAfterAndZeroCap_IsNull()
+        {
+            Assert.Null(EodhdClient.GetRateLimitWait(null, 0, TimeSpan.Zero));
+        }
+
+        [Fact]
+        public void GetRateLimitWait_RetryAfterWithinTheCap_IsTheRetryAfter()
+        {
+            Assert.Equal(TimeSpan.FromSeconds(7), EodhdClient.GetRateLimitWait(TimeSpan.FromSeconds(7), 2, TimeSpan.FromMinutes(1)));
+        }
+
+        [Fact]
+        public void GetRateLimitWait_RetryAfterOverTheCap_IsNull()
+        {
+            Assert.Null(EodhdClient.GetRateLimitWait(TimeSpan.FromMinutes(2), 0, TimeSpan.FromMinutes(1)));
+        }
+
+        [Fact]
         public void Constructor_NegativeMaxRateLimitRetries_Throws()
         {
             EodhdClientOptions options = new EodhdClientOptions { ApiToken = "test", MaxRateLimitRetries = -1 };
@@ -166,13 +218,16 @@ namespace EODHD.CSharpApiClient.UnitTests
             return new EodhdClient(new EodhdClientOptions { ApiToken = "test", MaxRateLimitRetries = maxRateLimitRetries }, transport);
         }
 
-        private static HttpResponseMessage TooManyRequests(TimeSpan retryAfter)
+        private static HttpResponseMessage TooManyRequests(TimeSpan? retryAfter)
         {
             HttpResponseMessage response = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
             {
                 Content = new StringContent("<html><head><title>429 Too Many Requests</title></head></html>"),
             };
-            response.Headers.RetryAfter = new RetryConditionHeaderValue(retryAfter);
+            if(retryAfter.HasValue)
+            {
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(retryAfter.Value);
+            }
             return response;
         }
 

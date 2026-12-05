@@ -79,6 +79,13 @@ missing key). Subscription-gated endpoints skip on `402`/`403` via `SkipIfNoLice
 `demo` token serves a few US symbols for endpoints that take a per-symbol argument. CI runs unit tests;
 integration runs only where a key is configured.
 
+`RateLimitIntegrationTests` check `MaxRequestsPerMinute` and the 429 handling against EODHD's live limit of 1,000
+requests a minute per account: 999 paced requests must get no 429, and a burst past the limit must get a 429, after
+which paced requests recover. EODHD's 429 can come without a `Retry-After` header, so the client's own backoff does the
+recovering. They take about three and a half minutes and spend about 2,200 API calls, so they skip unless
+`EODHD_RATE_LIMIT_TESTS=1` is also set, and run only on request. Nothing else may use the same token while they run.
+Run them alone with `--filter "Category=RateLimit"`; leave them out of a normal run with `--filter "Category!=RateLimit"`.
+
 ---
 
 ## Coding conventions
