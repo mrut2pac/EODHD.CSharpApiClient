@@ -27,8 +27,8 @@ namespace EODHD.CSharpApiClient
     {
         private const string DateFormat = "yyyy-MM-dd";
 
-        // the wait before asking again when the API answers 429 without a Retry-After header
-        private static readonly TimeSpan DefaultRateLimitWait = TimeSpan.FromSeconds(1);
+        // the first wait before asking again when the API answers 429 without a Retry-After header; it doubles on each retry
+        private static readonly TimeSpan FirstRateLimitBackoff = TimeSpan.FromSeconds(5);
 
         // the refill pass runs on the system timer, about 15.6 ms on Windows; the bucket holds what two ticks bring so none is dropped
         private static readonly TimeSpan RefillTimerSlack = TimeSpan.FromMilliseconds(32);
@@ -208,6 +208,28 @@ namespace EODHD.CSharpApiClient
         }
 
         /// <summary>
+        /// Returns how long to wait before sending a request the API answered with 429 again: the <c>Retry-After</c> it sent, or
+        /// without one a backoff that starts at 5 seconds and doubles on each retry, capped at <paramref name="maxWait"/>. Returns
+        /// <see langword="null"/>, so the 429 is thrown instead, when the API asked for longer than <paramref name="maxWait"/>, or
+        /// when it sent no <c>Retry-After</c> and <paramref name="maxWait"/> is zero.
+        /// </summary>
+        internal static TimeSpan? GetRateLimitWait(TimeSpan? retryAfter, int retry, TimeSpan maxWait)
+        {
+            if(retryAfter.HasValue)
+            {
+                return retryAfter.Value <= maxWait ? retryAfter.Value : null;
+            }
+
+            if(maxWait <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            long backoffTicks = FirstRateLimitBackoff.Ticks << Math.Min(retry, 20);
+            return TimeSpan.FromTicks(Math.Min(backoffTicks, maxWait.Ticks));
+        }
+
+        /// <summary>
         /// Returns the wait a <c>Retry-After</c> header asks for: its delta, or the time until its date (never negative), or
         /// <see langword="null"/> when there is no header.
         /// </summary>
@@ -259,13 +281,13 @@ namespace EODHD.CSharpApiClient
                         : string.Empty;
                     TimeSpan? retryAfter = GetRetryAfter(response.Headers.RetryAfter, DateTimeOffset.UtcNow);
 
-                    TimeSpan wait = retryAfter ?? DefaultRateLimitWait;
-                    if(response.StatusCode != HttpStatusCode.TooManyRequests || retry >= this.options.MaxRateLimitRetries || wait > this.options.MaxRateLimitWait)
+                    TimeSpan? wait = GetRateLimitWait(retryAfter, retry, this.options.MaxRateLimitWait);
+                    if(response.StatusCode != HttpStatusCode.TooManyRequests || retry >= this.options.MaxRateLimitRetries || !wait.HasValue)
                     {
                         throw EodhdHttpException.Create((int)response.StatusCode, body, retryAfter);
                     }
 
-                    await Task.Delay(wait, ct).ConfigureAwait(false);
+                    await Task.Delay(wait.Value, ct).ConfigureAwait(false);
                 }
             }
         }

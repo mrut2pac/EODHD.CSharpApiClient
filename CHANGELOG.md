@@ -11,6 +11,13 @@ All notable changes to this project are documented here. The format is based on
   on after a release: the release notes name the tag, and the README packed as the package's NuGet page has its `main` links
   rewritten at pack time. The repository's README keeps its `main` links.
 
+### Fixed
+- A `429 Too Many Requests` without a `Retry-After` header is now sent again after a backoff that starts at 5 seconds and
+  doubles on each retry (5, 10, 20 seconds with the default 3 retries), capped at `EodhdClientOptions.MaxRateLimitWait`; a
+  zero `MaxRateLimitWait` throws it at once.
+  Before, it waited 1 second each time, which is too short against EODHD's per-minute limit: a live test showed EODHD sends
+  its 429 without the header, so the retries were spent within a few seconds and the 429 was thrown.
+
 ## [2.1.0] - 2026-12-05
 
 ### Changed

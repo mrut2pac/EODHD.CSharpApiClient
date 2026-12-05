@@ -38,13 +38,15 @@ namespace EODHD.CSharpApiClient
 
         /// <summary>
         /// Gets or sets how many times a request the API answers with HTTP 429 Too Many Requests is sent again, after waiting
-        /// the <c>Retry-After</c> it sends (1 second when it sends none). 0 throws the first 429. Default: 3.
+        /// the <c>Retry-After</c> it sends. When it sends none, the wait starts at 5 seconds and doubles on each retry, capped at
+        /// <see cref="MaxRateLimitWait"/>. 0 throws the first 429. Default: 3.
         /// </summary>
         public int MaxRateLimitRetries { get; set; } = 3;
 
         /// <summary>
-        /// Gets or sets the longest <c>Retry-After</c> the client waits out before asking again. A 429 asking for a longer wait is
-        /// thrown at once, with <see cref="Exceptions.EodhdHttpException.RetryAfter"/> set. Default: 1 minute.
+        /// Gets or sets the longest wait before asking again after a 429. A 429 whose <c>Retry-After</c> asks for a longer wait is
+        /// thrown at once, with <see cref="Exceptions.EodhdHttpException.RetryAfter"/> set; without a <c>Retry-After</c>, the
+        /// backoff is capped at this wait, and a zero wait throws the 429 at once. Default: 1 minute.
         /// </summary>
         public TimeSpan MaxRateLimitWait { get; set; } = TimeSpan.FromMinutes(1);
     }
